@@ -4,6 +4,8 @@ A desktop app that watches a camera or video stream for a chosen colour. When en
 
 It's a single Python file with a Tkinter interface and runs on macOS, Windows and Linux.
 
+![Colour Detector after analysing a recorded file. Three frames with green corruption were captured; the activity log lists each with its position in the video.](screenshot.png)
+
 ## What it's for
 
 The app looks for one specific colour, so it works best when that colour reliably shows up only when something you care about is on screen. For example:
@@ -84,6 +86,35 @@ Any format OpenCV's FFmpeg backend can read works, including `.ts`, `.mp4`, `.mk
   ```
   Positions are shown as `M:SS.mmm`, or `H:MM:SS.mmm` for recordings of an hour or more. They're measured from the start of the recording, as a media player shows them. Filenames use `-` instead of `:`, because some systems don't allow colons in filenames.
 - **The session stops at the end of the file.** The log shows *End of file — N frames analysed*.
+
+### Testing with a simulated RTSP stream
+
+`tools/rtsp_simulator.py` serves a video file as a live RTSP stream, so you can test stream mode without a camera. The file is played in real time and loops. It's sent without re-encoding, so any artifacts in the file appear in the stream exactly as they are.
+
+It needs [ffmpeg](https://ffmpeg.org/) and [MediaMTX](https://github.com/bluenviron/mediamtx), a small RTSP server. On macOS:
+
+```bash
+brew install ffmpeg mediamtx
+```
+
+On Windows and Linux, download MediaMTX from its [releases page](https://github.com/bluenviron/mediamtx/releases) and put it on your `PATH`.
+
+Then run the simulator:
+
+```bash
+python tools/rtsp_simulator.py /path/to/video.ts
+```
+
+It prints the stream URL, `rtsp://127.0.0.1:8554/stream` by default. In Colour Detector, choose **Stream / File**, enter that URL and click **Start Session**. Press Ctrl+C in the terminal to stop the simulator.
+
+| Option | Meaning |
+|---|---|
+| `--port 8555` | Use a different RTSP port. The default is 8554. |
+| `--path cam1` | Use a different stream path. The URL becomes `rtsp://127.0.0.1:8554/cam1`. |
+| `--no-loop` | Play the file once instead of looping. |
+| `--outage-every 30 --outage-length 8` | Take the stream offline for 8 seconds, every 30 seconds, to test how the app reconnects. |
+
+The simulator starts its own MediaMTX with a temporary, RTSP-only configuration, so it won't affect a MediaMTX install you already use.
 
 ## Output
 
