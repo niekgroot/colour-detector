@@ -243,7 +243,9 @@ class CameraWorker(threading.Thread):
                     self._acc_snapshot = accumulator.copy()
 
                     if self.is_file:
-                        self._put_file_item((rgb.copy(), match_pixels))
+                        # Include the frame's position in the video (ms)
+                        video_ms = self.cap.get(cv2.CAP_PROP_POS_MSEC)
+                        self._put_file_item((rgb.copy(), match_pixels, video_ms))
                     elif self.detect_q.qsize() < 2:
                         try:
                             self.detect_q.put_nowait((rgb.copy(), match_pixels))
@@ -284,6 +286,14 @@ def normalise_source(raw):
     if not IS_WINDOWS:
         s = re.sub(r"\\(.)", r"\1", s)
     return os.path.expanduser(s)
+
+def format_video_time(ms):
+    """Video position as M:SS.mmm, or H:MM:SS.mmm for an hour or more."""
+    total_ms = int(round(ms))
+    h, rem  = divmod(total_ms, 3_600_000)
+    m, rem  = divmod(rem, 60_000)
+    s, msec = divmod(rem, 1000)
+    return f"{h}:{m:02d}:{s:02d}.{msec:03d}" if h else f"{m}:{s:02d}.{msec:03d}"
 
 def make_frame(parent, bg=PANEL, bd=1, relief=FLAT, padx=8, pady=8):
     return Frame(parent, bg=bg, bd=bd, relief=relief,
@@ -361,6 +371,7 @@ class ColourDetectorApp:
         self.save_dir        = APP_DIR
         self.log_file        = None
         self.last_capture_ts = 0.0
+        self.last_capture_video_s = None   # file sources: video time (s) of last capture
         self.capture_count   = 0
         self.target_hex      = "#008800"
         self.target_rgb      = (0, 136, 0)
@@ -860,6 +871,7 @@ class ColourDetectorApp:
 
         self.capture_count   = 0
         self.last_capture_ts = 0.0
+        self.last_capture_video_s = None
         self.capture_var.set("Captures: 0")
 
         # Clear previous session's frozen frame and heatmap cache
@@ -1081,15 +1093,29 @@ class ColourDetectorApp:
             self.status_var.set("ACTIVE")
         else:
             # Normal detection: item is (rgb_array, match_pixels)
-            frame, match_pixels = item
-            self._on_detection(frame, match_pixels)
+            # Live: (rgb, match_pixels); file: (rgb, match_pixels, video_ms)
+            frame, match_pixels, *rest = item
+            self._on_detection(frame, match_pixels, rest[0] if rest else None)
 
-    def _on_detection(self, frame, match_pixels):
+    def _on_detection(self, frame, match_pixels, video_ms=None):
+        cooldown = self.cooldown_var.get()
+
+        if video_ms is not None:
+            # File source: cooldown and timestamps use the position in the video
+            at = f"  @ {format_video_time(video_ms)}"
+            self.detect_var.set(f"⬤  Colour detected!  ({match_pixels} pixels){at}")
+            self.match_var.set(f"{match_pixels} px")
+            video_s = video_ms / 1000.0
+            if (self.last_capture_video_s is None or
+                    video_s - self.last_capture_video_s >= cooldown):
+                self.last_capture_video_s = video_s
+                self._capture_frame(frame, match_pixels, video_ms)
+            return
+
         now = time.time()
         self.detect_var.set(f"⬤  Colour detected!  ({match_pixels} pixels)")
         self.match_var.set(f"{match_pixels} px")
 
-        cooldown = self.cooldown_var.get()
         if (now - self.last_capture_ts) >= cooldown:
             self.last_capture_ts = now
             self._capture_frame(frame, match_pixels)
@@ -1112,9 +1138,14 @@ class ColourDetectorApp:
             except Exception:
                 pass
 
-    def _capture_frame(self, frame, match_pixels):
+    def _capture_frame(self, frame, match_pixels, video_ms=None):
         ts       = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:-3]
-        filename = f"capture_{ts}.png"
+        if video_ms is None:
+            filename = f"capture_{ts}.png"
+        else:
+            # e.g. capture_20261221_130000_123_at_1-23.450.png (no ':' in filenames)
+            vt       = format_video_time(video_ms)
+            filename = f"capture_{ts}_at_{vt.replace(':', '-')}.png"
         filepath = os.path.join(self.save_dir, filename)
 
         bgr = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
@@ -1124,11 +1155,15 @@ class ColourDetectorApp:
         self.capture_var.set(f"Captures: {self.capture_count}")
 
         msg = f"CAPTURE [{self.capture_count}] {filename}  ({match_pixels} px match)"
+        if video_ms is not None:
+            msg += f"  @ {format_video_time(video_ms)}"
         self._log(msg, ACCENT)
         self._write_log(msg)
-        # Add to carousel using short timestamp for label
-        self.root.after(100, lambda fp=filepath, t=ts[:15]: self._carousel_add(fp, t))
-        self.root.after(1500, self._reset_detect_label)
+        # Add to carousel: short wall-clock timestamp, or video position for files
+        label_text = ts[:15] if video_ms is None else f"@ {format_video_time(video_ms)}"
+        self.root.after(100, lambda fp=filepath, t=label_text: self._carousel_add(fp, t))
+        if video_ms is None:
+            self.root.after(1500, self._reset_detect_label)
 
     # ── Logging ───────────────────────────────
     def _log(self, message, colour=TEXT):

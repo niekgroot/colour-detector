@@ -59,7 +59,7 @@ On macOS, the first time you use a camera, you'll be asked to give the terminal 
 | Tolerance ±      | 10      | How far each R, G and B value may be from the target and still match. |
 | Pixel threshold  | 25000   | The minimum number of matching pixels in a frame for it to count as a detection. |
 | Detection rate   | 5 fps   | How many frames per second are checked for the colour, from 1 to 120. You can change this while a session runs. Ignored for video files, where every frame is checked. |
-| Capture cooldown | 1 sec   | The minimum time between two saved captures. |
+| Capture cooldown | 1 sec   | The minimum time between two saved captures. For video files, this is measured in video time. |
 
 How big the pixel threshold should be depends on the resolution: a 1920×1080 frame has about 2 million pixels. If you get too many captures, raise the threshold or lower the tolerance. If you get none, do the opposite.
 
@@ -78,9 +78,12 @@ Any format OpenCV's FFmpeg backend can read works, including `.ts`, `.mp4`, `.mk
 
 - **Every frame is checked.** The **Detection rate** setting is ignored, and frames are analysed as fast as they can be decoded, not in real time. For example, a 2½-minute 1080p60 recording (8,506 frames) takes about 17 seconds on an Apple M2. The *det: … fps* counter shows the analysis speed.
 - **No detection is dropped.** With live sources, the app skips detections it can't keep up with. With a file, it waits until each one has been handled.
+- **Timing uses the video's own timeline.** The **Capture cooldown** is measured in video time, so a 1-second cooldown means at least 1 second of video between captures, however fast the analysis runs. Each capture is labelled with its position in the video, in the log, the status bar, the capture's filename and the **Recent Captures** thumbnails, for example:
+  ```
+  CAPTURE [1] capture_20261221_130243_027_at_2-17.797.png  (66969 px match)  @ 2:17.797
+  ```
+  Positions are shown as `M:SS.mmm`, or `H:MM:SS.mmm` for recordings of an hour or more. They're measured from the start of the recording, as a media player shows them. Filenames use `-` instead of `:`, because some systems don't allow colons in filenames.
 - **The session stops at the end of the file.** The log shows *End of file — N frames analysed*.
-
-Because the file is analysed faster than real time, the **Capture cooldown** covers more of the video than its setting suggests. At 9× speed, a 1-second cooldown spans about 9 seconds of video. Capture filenames and log entries record when a frame was analysed, not where it is in the video.
 
 ## Output
 
@@ -91,7 +94,8 @@ colour-detector/
 ├── colour_detector_tk.py
 ├── settings.json                       # saved settings (written when you close the app)
 ├── session_20261221_120000.log         # one log per session
-└── capture_20261221_120005_123.png     # one PNG per capture
+├── capture_20261221_120005_123.png     # one PNG per capture (camera or stream)
+└── capture_20261221_120010_456_at_2-17.797.png   # from a file: includes video position
 ```
 
 `settings.json` is always kept next to the script, even if you choose a different output folder.
