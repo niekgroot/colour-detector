@@ -66,10 +66,13 @@ class CameraWorker(threading.Thread):
     def __init__(self, source, frame_q, detect_q):
         """
         source: int  → local camera index
-                str  → H.264 stream URL (rtsp://, http://, etc.)
+                str  → H.264 stream URL (rtsp://, http://, etc.) or video file path
         """
         super().__init__(daemon=True)
         self.source        = source
+        # Local file: check every frame, wait for the UI rather than drop
+        # detections, and finish at end of file instead of reconnecting
+        self.is_file       = isinstance(source, str) and "://" not in source
         self.frame_q       = frame_q
         self.detect_q      = detect_q
         self.target_rgb       = (255, 0, 0)
@@ -108,6 +111,15 @@ class CameraWorker(threading.Thread):
         except queue.Full:
             pass
 
+    def _put_file_item(self, item):
+        """File sources only: wait for queue space so nothing is dropped."""
+        while self.running:
+            try:
+                self.detect_q.put(item, timeout=0.1)
+                return
+            except queue.Full:
+                pass
+
     def run(self):
         self.cap, is_stream = self._open_cap()
 
@@ -134,8 +146,14 @@ class CameraWorker(threading.Thread):
                 # ── Stream read failure ───────────────────────────
                 fail_count += 1
                 if fail_count < self.MAX_FAIL_FRAMES:
-                    time.sleep(0.1)
+                    if not self.is_file:
+                        time.sleep(0.1)
                     continue
+
+                if self.is_file:
+                    self._put_file_item(("FILE_DONE",
+                        f"End of file — {self.detections_run} frames analysed."))
+                    break
 
                 # Declared lost — begin reconnect cycle
                 self.cap.release()
@@ -199,10 +217,11 @@ class CameraWorker(threading.Thread):
             if self.frame_q.qsize() < 2:
                 self.frame_q.put(rgb)
 
-            # ── Colour detection (rate-limited to detection_fps) ──
+            # ── Colour detection (rate-limited to detection_fps; ──
+            # ── every frame for file sources)                    ──
             now = time.time()
             detect_interval = 1.0 / max(1, self.detection_fps)
-            if (now - last_detect_time) >= detect_interval:
+            if self.is_file or (now - last_detect_time) >= detect_interval:
                 last_detect_time = now
                 self.detections_run += 1
                 r, g, b = self.target_rgb
@@ -223,7 +242,9 @@ class CameraWorker(threading.Thread):
                     # UI reads this snapshot for rendering
                     self._acc_snapshot = accumulator.copy()
 
-                    if self.detect_q.qsize() < 2:
+                    if self.is_file:
+                        self._put_file_item((rgb.copy(), match_pixels))
+                    elif self.detect_q.qsize() < 2:
                         try:
                             self.detect_q.put_nowait((rgb.copy(), match_pixels))
                         except queue.Full:
@@ -883,7 +904,8 @@ class ColourDetectorApp:
         msg = (f"Session started | {source_desc} | "
                f"Target: {self.target_hex} RGB{self.target_rgb} | "
                f"Tol: ±{self.tol_var.get()} | Threshold: {self.thresh_var.get()} px | "
-               f"Detection: {self.detect_fps_var.get()} fps")
+               f"Detection: " + ("every frame" if self.worker.is_file
+                                 else f"{self.detect_fps_var.get()} fps"))
         self._log(msg, SUCCESS)
         self._write_log(msg)
 
@@ -1031,6 +1053,10 @@ class ColourDetectorApp:
         if kind == "ERROR":
             self._log(item[1], DANGER)
             self._stop_session()
+        elif kind == "FILE_DONE":
+            self._log(item[1], SUCCESS)
+            self._stop_session()
+            self.detect_var.set("Finished: end of file")
         elif kind == "STREAM_INFO":
             msg = f"Source: {item[1]}"
             self._log(msg, MUTED)
