@@ -10,3 +10,7 @@ venv/
 # Example and test video (too large for GitHub)
 *.ts
 *.mp4
+
+# App output (default output folder is the script folder)
+capture_*.png
+session_*.log

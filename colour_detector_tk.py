@@ -312,7 +312,7 @@ class ColourDetectorApp:
         self.frame_q         = queue.Queue(maxsize=3)
         self.detect_q        = queue.Queue(maxsize=3)
         self.session_active  = False
-        self.save_dir        = os.path.join(os.path.expanduser("~"), "ColourDetector")
+        self.save_dir        = os.path.dirname(os.path.abspath(__file__))
         self.log_file        = None
         self.last_capture_ts = 0.0
         self.capture_count   = 0

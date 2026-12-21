@@ -81,14 +81,18 @@ Capture filenames and log entries record when a frame was analysed, not where it
 
 ## Output
 
-By default, everything is saved to `~/ColourDetector/`. Click **Browse…** under **Output Folder** to choose a different folder.
+By default, captures and session logs are saved in the same folder as `colour_detector_tk.py`. Click **Browse…** under **Output Folder** to choose a different folder. Your choice is remembered next time.
 
 ```
-~/ColourDetector/
-├── settings.json                       # saved settings
+colour-detector/
+├── colour_detector_tk.py
 ├── session_20261221_120000.log         # one log per session
 └── capture_20261221_120005_123.png     # one PNG per capture
 ```
+
+Settings are stored separately, in `~/ColourDetector/settings.json`.
+
+Captures and logs are listed in `.gitignore`, so they aren't committed when you run the app inside the repo.
 
 ## How it works
 
