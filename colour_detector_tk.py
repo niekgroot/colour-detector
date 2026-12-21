@@ -128,7 +128,7 @@ class CameraWorker(threading.Thread):
             return
 
         self.running     = True
-        last_detect_time = 0.0
+        next_detect_time = 0.0   # when the next rate-limited detection is due
         fail_count       = 0
         reconnect_try    = 0
         accumulator      = None
@@ -221,8 +221,15 @@ class CameraWorker(threading.Thread):
             # ── every frame for file sources)                    ──
             now = time.time()
             detect_interval = 1.0 / max(1, self.detection_fps)
-            if self.is_file or (now - last_detect_time) >= detect_interval:
-                last_detect_time = now
+            if self.is_file or now >= next_detect_time:
+                # Fixed schedule: the next check is due one interval after this
+                # one was due (not after it ran), so frame-timing jitter doesn't
+                # push checks back a frame. Frames that arrive bunched up can
+                # catch up; after a real stall (e.g. a reconnect) the schedule
+                # restarts rather than bursting through the backlog.
+                next_detect_time += detect_interval
+                if next_detect_time < now - 0.25:
+                    next_detect_time = now + detect_interval
                 self.detections_run += 1
                 r, g, b = self.target_rgb
                 t       = self.tolerance
