@@ -80,6 +80,7 @@ class CameraWorker(threading.Thread):
         self.heatmap_opacity   = 0.6
         self.clear_accumulator = False
         self._acc_snapshot     = None   # latest accumulator copy for UI to read
+        self.detections_run    = 0      # detection passes run (UI derives rate)
         self.running       = False
         self.cap           = None
 
@@ -101,8 +102,11 @@ class CameraWorker(threading.Thread):
 
     def _signal(self, kind, msg=""):
         """Send a status sentinel to the detect queue for the UI to handle."""
-        if self.detect_q.qsize() < 4:
-            self.detect_q.put((kind, msg))
+        # Never block the capture loop if the UI is behind: drop the message
+        try:
+            self.detect_q.put_nowait((kind, msg))
+        except queue.Full:
+            pass
 
     def run(self):
         self.cap, is_stream = self._open_cap()
@@ -200,7 +204,7 @@ class CameraWorker(threading.Thread):
             detect_interval = 1.0 / max(1, self.detection_fps)
             if (now - last_detect_time) >= detect_interval:
                 last_detect_time = now
-                self._signal("DET_TICK")
+                self.detections_run += 1
                 r, g, b = self.target_rgb
                 t       = self.tolerance
                 lower        = np.array([max(0,r-t), max(0,g-t), max(0,b-t)], dtype=np.uint8)
@@ -215,15 +219,15 @@ class CameraWorker(threading.Thread):
                     if self.clear_accumulator:
                         accumulator[:]         = 0
                         self.clear_accumulator = False
-                    accumulator += mask.astype(np.float32)
-                    # Send updated accumulator snapshot to UI for rendering
-                    # (copy is cheap vs doing applyColorMap here on every detection)
-                    if self.frame_q.qsize() < 2:
-                        pass   # UI pulls accumulator directly via shared ref below
+                    cv2.accumulate(mask, accumulator)   # in place; same as += mask
+                    # UI reads this snapshot for rendering
                     self._acc_snapshot = accumulator.copy()
 
                     if self.detect_q.qsize() < 2:
-                        self.detect_q.put((rgb.copy(), match_pixels))
+                        try:
+                            self.detect_q.put_nowait((rgb.copy(), match_pixels))
+                        except queue.Full:
+                            pass
                 elif self.clear_accumulator:
                     accumulator            = None
                     self._acc_snapshot     = None
@@ -372,7 +376,7 @@ class ColourDetectorApp:
         self._ui_heat_size       = None   # (nw, nh) at which overlay was built
         self._fps_frame_times    = []     # timestamps of recently displayed frames
         self._fps_last_update    = 0.0
-        self._det_times          = []     # timestamps of recent detection runs
+        self._det_last_runs      = 0      # worker.detections_run at last rate update
         self._det_last_update    = 0.0
         # Apply restored values to UI elements that need explicit refresh
         self._apply_hex()
@@ -628,7 +632,7 @@ class ColourDetectorApp:
 
         self._spin_row(det_frame, "Tolerance  ±", self.tol_var,  1, 60,  "RGB")
         self._spin_row(det_frame, "Pixel threshold", self.thresh_var, 0, 10000000, "px")
-        self._spin_row(det_frame, "Detection rate", self.detect_fps_var, 1, 30, "fps")
+        self._spin_row(det_frame, "Detection rate", self.detect_fps_var, 1, 120, "fps")
         self._spin_row(det_frame, "Capture cooldown", self.cooldown_var, 1, 60, "sec")
 
         # Output folder
@@ -849,7 +853,7 @@ class ColourDetectorApp:
         self._ui_heat_size    = None
         self._fps_frame_times = []
         self._fps_last_update = 0.0
-        self._det_times       = []
+        self._det_last_runs   = 0
         self._det_last_update = 0.0
 
         self.frame_q  = queue.Queue(maxsize=3)
@@ -913,7 +917,7 @@ class ColourDetectorApp:
         self.det_fps_var.set("")
         self._fps_frame_times = []
         self._fps_last_update = 0.0
-        self._det_times       = []
+        self._det_last_runs   = 0
         self._det_last_update = 0.0
         self._log("Session stopped.", WARNING)
 
@@ -996,51 +1000,63 @@ class ColourDetectorApp:
 
     # ── Detection polling ─────────────────────
     def _poll_detections(self):
+        self._update_det_rate()
         try:
-            item = self.detect_q.get_nowait()
-            kind = item[0] if isinstance(item[0], str) else None
-
-            if kind == "ERROR":
-                self._log(item[1], DANGER)
-                self._stop_session()
-            elif kind == "STREAM_INFO":
-                msg = f"Source: {item[1]}"
-                self._log(msg, MUTED)
-                self._write_log(msg)
-            elif kind == "DET_TICK":
-                now = time.time()
-                self._det_times.append(now)
-                if now - self._det_last_update >= 1.0:
-                    self._det_times = [t for t in self._det_times if now - t <= 1.0]
-                    self.det_fps_var.set(f"det: {len(self._det_times)} fps")
-                    self._det_last_update = now
-            elif kind == "RECONNECTING":
-                self._log(item[1], WARNING)
-                self._write_log(item[1])
-                self.detect_var.set("⚠  Stream lost — reconnecting…")
-                self.status_dot_lbl.config(fg=WARNING)
-                self.status_var.set("RECONNECTING")
-            elif kind == "RECONNECT_TICK":
-                secs = item[1]
-                self.detect_var.set(
-                    f"⚠  Reconnecting in {secs}s…" if secs != "Connecting…"
-                    else "⚠  Connecting…"
-                )
-            elif kind == "RECONNECTED":
-                self._log(item[1], SUCCESS)
-                self._write_log(item[1])
-                self.detect_var.set("Watching…")
-                self.status_dot_lbl.config(fg=SUCCESS)
-                self.status_var.set("ACTIVE")
-            else:
-                # Normal detection: item is (rgb_array, match_pixels)
-                frame, match_pixels = item
-                self._on_detection(frame, match_pixels)
+            # Drain everything queued since the last poll (taking only one
+            # item per 50 ms poll capped the pipeline at ~20 detections/s)
+            for _ in range(50):
+                self._handle_detect_item(self.detect_q.get_nowait())
         except queue.Empty:
             pass
         except Exception as e:
             self._log(f"Detection error: {e}", DANGER)
         self.root.after(50, self._poll_detections)
+
+    def _update_det_rate(self):
+        """Show detection runs per second, read from the worker's counter."""
+        if not self.worker:
+            return
+        now = time.time()
+        if now - self._det_last_update >= 1.0:
+            runs = self.worker.detections_run
+            if self._det_last_update:
+                rate = (runs - self._det_last_runs) / (now - self._det_last_update)
+                self.det_fps_var.set(f"det: {rate:.0f} fps")
+            self._det_last_runs   = runs
+            self._det_last_update = now
+
+    def _handle_detect_item(self, item):
+        kind = item[0] if isinstance(item[0], str) else None
+
+        if kind == "ERROR":
+            self._log(item[1], DANGER)
+            self._stop_session()
+        elif kind == "STREAM_INFO":
+            msg = f"Source: {item[1]}"
+            self._log(msg, MUTED)
+            self._write_log(msg)
+        elif kind == "RECONNECTING":
+            self._log(item[1], WARNING)
+            self._write_log(item[1])
+            self.detect_var.set("⚠  Stream lost — reconnecting…")
+            self.status_dot_lbl.config(fg=WARNING)
+            self.status_var.set("RECONNECTING")
+        elif kind == "RECONNECT_TICK":
+            secs = item[1]
+            self.detect_var.set(
+                f"⚠  Reconnecting in {secs}s…" if secs != "Connecting…"
+                else "⚠  Connecting…"
+            )
+        elif kind == "RECONNECTED":
+            self._log(item[1], SUCCESS)
+            self._write_log(item[1])
+            self.detect_var.set("Watching…")
+            self.status_dot_lbl.config(fg=SUCCESS)
+            self.status_var.set("ACTIVE")
+        else:
+            # Normal detection: item is (rgb_array, match_pixels)
+            frame, match_pixels = item
+            self._on_detection(frame, match_pixels)
 
     def _on_detection(self, frame, match_pixels):
         now = time.time()

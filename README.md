@@ -58,7 +58,7 @@ On macOS, the first time you use a camera, you'll be asked to give the terminal 
 |------------------|---------|---------|
 | Tolerance ±      | 10      | How far each R, G and B value may be from the target and still match. |
 | Pixel threshold  | 25000   | The minimum number of matching pixels in a frame for it to count as a detection. |
-| Detection rate   | 5 fps   | How many frames per second are checked for the colour. You can change this while a session runs. |
+| Detection rate   | 5 fps   | How many frames per second are checked for the colour, from 1 to 120. You can change this while a session runs. |
 | Capture cooldown | 1 sec   | The minimum time between two saved captures. |
 
 How big the pixel threshold should be depends on the resolution: a 1920×1080 frame has about 2 million pixels. If you get too many captures, raise the threshold or lower the tolerance. If you get none, do the opposite.
@@ -78,7 +78,7 @@ Any format OpenCV's FFmpeg backend can read works, including `.ts`, `.mp4`, `.mk
 
 Two things behave differently with files:
 
-- **The file isn't played back in real time.** Frames are read as fast as they can be decoded, which is often many times faster than normal speed. Only the frames sampled at the **Detection rate** are checked for the colour, so a short artifact can be missed. To check more frames, raise the detection rate (up to 30 fps).
+- **The file isn't played back in real time.** Frames are read as fast as they can be decoded, which is often many times faster than normal speed. Only the frames sampled at the **Detection rate** are checked for the colour, so a short artifact can be missed. To check more frames, raise the detection rate (up to 120 fps).
 - **The file restarts when it ends.** The app treats the end of the file like a dropped stream: after a few seconds it opens the file again and keeps going. When the log shows *Stream lost — reconnect attempt*, the first pass is finished and you can stop the session.
 
 Capture filenames and log entries record when a frame was analysed, not where it is in the video.
