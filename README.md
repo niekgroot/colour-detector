@@ -30,6 +30,8 @@ The target colour starts as `#008800`, which is RGB (0, 136, 0). H.264 and most 
 - Python 3.9 or newer, with Tkinter. Tkinter comes with the python.org installers. With Homebrew Python, run `brew install python-tk`. On Debian or Ubuntu, run `apt install python3-tk`.
 - `opencv-python` and `numpy`
 
+You don't need to install FFmpeg separately. The `opencv-python` package from pip includes its own copy of FFmpeg, which the app uses to read streams and video files. If you use an OpenCV from somewhere else, such as a Linux package manager, conda or your own build, check that it was built with FFmpeg: `python -c "import cv2; print(cv2.getBuildInformation())"` should show `FFMPEG: YES` under *Video I/O*. Without FFmpeg, cameras still work, but streams and files won't open.
+
 ## Install and run
 
 ```bash
@@ -45,7 +47,7 @@ On macOS, the first time you use a camera, you'll be asked to give the terminal 
 
 ## Usage
 
-1. **Choose a source.** Under **Video Source**, pick **Camera** and select a device (use **Refresh Cameras** if one is missing). Or pick **H.264 Stream** and enter a stream URL or the path of a video file (see [Analysing a recorded file](#analysing-a-recorded-file)).
+1. **Choose a source.** Under **Video Source**, pick **Camera** and select a device (use **Refresh Cameras** if one is missing). Or pick **Stream / File** and enter a stream URL or the path of a video file (see [Analysing a recorded file](#analysing-a-recorded-file)).
 2. **Set the target colour.** Type a hex value and click **Apply**, or click **Open Colour Picker**.
 3. **Adjust detection.** The settings are explained below.
 4. Click **Start Session**. Whenever the colour is detected, a capture is saved and shown under **Recent Captures**.
@@ -63,12 +65,14 @@ How big the pixel threshold should be depends on the resolution: a 1920×1080 fr
 
 ### Analysing a recorded file
 
-Besides live sources, the app can scan video you've already recorded, such as a captured transport stream that you want to check for corruption. Choose **H.264 Stream** and enter the full path of the file in the **Stream URL** field instead of a URL, for example:
+Besides live sources, the app can scan video you've already recorded, such as a captured transport stream that you want to check for corruption. Choose **Stream / File**, then click **Browse for Video File…** to pick the file. You can also type or paste its path into the field, for example:
 
 ```
 /Users/you/Videos/recording.ts
 C:\Users\you\Videos\recording.mp4
 ```
+
+Paths copied from a terminal, with quotes or backslash escapes such as `My\ Videos`, are cleaned up automatically. If the file doesn't exist, the activity log shows *File not found* and the session doesn't start.
 
 Any format OpenCV's FFmpeg backend can read works, including `.ts`, `.mp4`, `.mkv` and `.mov`. Click **Start Session**, and detections and captures work exactly as they do for a live source.
 
@@ -86,11 +90,12 @@ By default, captures and session logs are saved in the same folder as `colour_de
 ```
 colour-detector/
 ├── colour_detector_tk.py
+├── settings.json                       # saved settings (written when you close the app)
 ├── session_20261221_120000.log         # one log per session
 └── capture_20261221_120005_123.png     # one PNG per capture
 ```
 
-Settings are stored separately, in `~/ColourDetector/settings.json`.
+`settings.json` is always kept next to the script, even if you choose a different output folder.
 
 Captures and logs are listed in `.gitignore`, so they aren't committed when you run the app inside the repo.
 

@@ -8,6 +8,7 @@ Works on Windows, macOS, and Linux.
 
 import sys
 import os
+import re
 import platform
 import threading
 import time
@@ -32,6 +33,9 @@ IS_MAC     = platform.system() == "Darwin"
 CAM_BACKEND = (cv2.CAP_DSHOW       if IS_WINDOWS else
                cv2.CAP_AVFOUNDATION if IS_MAC     else
                cv2.CAP_V4L2)
+
+# Folder containing this script: default output folder and settings location
+APP_DIR = os.path.dirname(os.path.abspath(__file__))
 
 # ─────────────────────────────────────────────
 #  Colour palette
@@ -239,6 +243,23 @@ def hex_to_rgb(h):
     h = h.lstrip("#")
     return tuple(int(h[i:i+2], 16) for i in (0, 2, 4))
 
+def normalise_source(raw):
+    """
+    Clean up a stream URL or file path typed/pasted into the source field.
+    URLs (anything with "://") are returned as-is apart from trimming.
+    For file paths: strip surrounding quotes, undo shell escapes such as
+    "\\ " and "\\~" (macOS/Linux only; backslash is the separator on Windows),
+    and expand a leading "~".
+    """
+    s = raw.strip()
+    if len(s) >= 2 and s[0] == s[-1] and s[0] in "'\"":
+        s = s[1:-1].strip()
+    if "://" in s:
+        return s
+    if not IS_WINDOWS:
+        s = re.sub(r"\\(.)", r"\1", s)
+    return os.path.expanduser(s)
+
 def make_frame(parent, bg=PANEL, bd=1, relief=FLAT, padx=8, pady=8):
     return Frame(parent, bg=bg, bd=bd, relief=relief,
                  padx=padx, pady=pady, highlightbackground=BORDER,
@@ -312,7 +333,7 @@ class ColourDetectorApp:
         self.frame_q         = queue.Queue(maxsize=3)
         self.detect_q        = queue.Queue(maxsize=3)
         self.session_active  = False
-        self.save_dir        = os.path.dirname(os.path.abspath(__file__))
+        self.save_dir        = APP_DIR
         self.log_file        = None
         self.last_capture_ts = 0.0
         self.capture_count   = 0
@@ -534,7 +555,7 @@ class ColourDetectorApp:
             return lbl
 
         self.btn_mode_cam    = make_mode_btn(mode_row, "Camera",       "camera")
-        self.btn_mode_stream = make_mode_btn(mode_row, "H.264 Stream", "stream")
+        self.btn_mode_stream = make_mode_btn(mode_row, "Stream / File", "stream")
         self.btn_mode_cam.pack(side=LEFT, fill=X, expand=True, padx=(0,2))
         self.btn_mode_stream.pack(side=LEFT, fill=X, expand=True, padx=(2,0))
 
@@ -551,17 +572,20 @@ class ColourDetectorApp:
 
         # Stream sub-panel (hidden by default)
         self.stream_panel = Frame(src_frame, bg=PANEL)
-        label(self.stream_panel, "Stream URL:", bg=PANEL).pack(anchor="w")
+        label(self.stream_panel, "Stream URL or video file:", bg=PANEL).pack(anchor="w")
         self.stream_entry = Entry(
             self.stream_panel, textvariable=self.stream_url_var,
             bg=CARD, fg=TEXT, relief=FLAT, insertbackground=ACCENT,
             font=FONT_SANS, highlightbackground=BORDER, highlightthickness=1
         )
         self.stream_entry.pack(fill=X, pady=4)
+        styled_button(self.stream_panel, "Browse for Video File…",
+                      self._choose_source_file, bg=CARD).pack(fill=X, pady=(0, 4))
         label(self.stream_panel,
               "e.g. rtsp://user:pass@192.168.1.10:554/stream\n"
               "     http://192.168.1.10:8080/video\n"
-              "     rtmp://server/live/key",
+              "     rtmp://server/live/key\n"
+              "     /path/to/recording.ts",
               fg=MUTED, font=("Segoe UI", 8), bg=PANEL, justify=LEFT).pack(anchor="w")
 
         # Reconnect hint
@@ -780,12 +804,19 @@ class ColourDetectorApp:
     def _start_session(self):
         # Resolve source
         if self.source_mode.get() == "stream":
-            url = self.stream_url_var.get().strip()
+            url = normalise_source(self.stream_url_var.get())
             if not url:
-                self._log("Please enter a stream URL.", DANGER)
+                self._log("Please enter a stream URL or video file path.", DANGER)
                 return
-            source      = url
-            source_desc = f"Stream: {url}"
+            if "://" in url:
+                source_desc = f"Stream: {url}"
+            else:
+                if not os.path.isfile(url):
+                    self._log(f"File not found: {url}", DANGER)
+                    return
+                source_desc = f"File: {url}"
+            self.stream_url_var.set(url)   # show the cleaned-up value
+            source = url
         else:
             cam_idx = self._get_camera_index()
             if cam_idx is None:
@@ -1188,6 +1219,17 @@ class ColourDetectorApp:
             self.savedir_var.set(d)
             self._log(f"Save folder: {d}", ACCENT)
 
+    def _choose_source_file(self):
+        current = normalise_source(self.stream_url_var.get())
+        initial = os.path.dirname(current) if os.path.isfile(current) else APP_DIR
+        path = filedialog.askopenfilename(
+            initialdir=initial, title="Select Video File",
+            filetypes=[("Video files", "*.ts *.m2ts *.mts *.mp4 *.mkv *.mov *.avi *.h264 *.264"),
+                       ("All files", "*")])
+        if path:
+            self.stream_url_var.set(path)
+            self._log(f"Video file selected: {path}", ACCENT)
+
     def _open_save_folder(self):
         import subprocess
         if IS_WINDOWS:
@@ -1198,7 +1240,7 @@ class ColourDetectorApp:
             subprocess.Popen(["xdg-open", self.save_dir])
 
     def _config_path(self):
-        return os.path.join(os.path.expanduser("~"), "ColourDetector", "settings.json")
+        return os.path.join(APP_DIR, "settings.json")
 
     def _save_config(self):
         cfg = {
