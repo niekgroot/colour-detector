@@ -11,6 +11,7 @@ venv/
 *.ts
 *.mp4
 
-# App output (default output folder is the script folder)
+# App output (default output folder is ./logs)
+logs/
 capture_*.png
 session_*.log

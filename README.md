@@ -118,20 +118,21 @@ The simulator starts its own MediaMTX with a temporary, RTSP-only configuration,
 
 ## Output
 
-By default, captures and session logs are saved in the same folder as `colour_detector_tk.py`. Click **Browse…** under **Output Folder** to choose a different folder. Your choice is remembered next time.
+By default, captures and session logs are saved in a `logs` folder next to `colour_detector_tk.py`, which is created if it doesn't exist. Click **Browse…** under **Output Folder** to choose a different folder. Your choice is remembered next time.
 
 ```
 colour-detector/
 ├── colour_detector_tk.py
-├── settings.json                       # saved settings (written when you close the app)
-├── session_20261221_120000.log         # one log per session
-├── capture_20261221_120005_123.png     # one PNG per capture (camera or stream)
-└── capture_20261221_120010_456_at_2-17.797.png   # from a file: includes video position
+├── settings.json
+└── logs/
+    ├── session_20261221_120000.log         # one log per session
+    ├── capture_20261221_120005_123.png     # one PNG per capture (camera or stream)
+    └── capture_20261221_120010_456_at_2-17.797.png   # from a file: includes video position
 ```
 
-`settings.json` is always kept next to the script, even if you choose a different output folder.
+`settings.json` (the saved settings, written when you close the app) is always kept next to `colour_detector_tk.py`.
 
-Captures and logs are listed in `.gitignore`, so they aren't committed when you run the app inside the repo.
+The `logs` folder, and captures and logs anywhere in the repo, are listed in `.gitignore`, so they aren't committed.
 
 ## How it works
 

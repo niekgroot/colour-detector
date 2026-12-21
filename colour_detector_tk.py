@@ -34,8 +34,10 @@ CAM_BACKEND = (cv2.CAP_DSHOW       if IS_WINDOWS else
                cv2.CAP_AVFOUNDATION if IS_MAC     else
                cv2.CAP_V4L2)
 
-# Folder containing this script: default output folder and settings location
+# Folder containing this script: settings location
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
+# Default output folder for captures and session logs: ./logs next to this script
+DEFAULT_SAVE_DIR = os.path.join(APP_DIR, "logs")
 
 # ─────────────────────────────────────────────
 #  Colour palette
@@ -375,7 +377,7 @@ class ColourDetectorApp:
         self.frame_q         = queue.Queue(maxsize=3)
         self.detect_q        = queue.Queue(maxsize=3)
         self.session_active  = False
-        self.save_dir        = APP_DIR
+        self.save_dir        = DEFAULT_SAVE_DIR
         self.log_file        = None
         self.last_capture_ts = 0.0
         self.last_capture_video_s = None   # file sources: video time (s) of last capture
