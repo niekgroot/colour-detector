@@ -4,9 +4,20 @@ A desktop app that watches a camera or video stream for a chosen colour. When en
 
 It's a single Python file with a Tkinter interface and runs on macOS, Windows and Linux.
 
+## What it's for
+
+The app looks for one specific colour, so it works best when that colour reliably shows up only when something you care about is on screen. For example:
+
+- **Spotting a distinctive element over time:** a uniquely coloured logo, marker, overlay, light or object. Every capture is a timestamped snapshot, so you can see when and how often it appeared and, from the heatmap, where in the frame.
+- **Finding video artifacts such as frame corruption:** when a decoder is missing data, for example because packets were lost or a stream is damaged, it usually fills the gaps with solid green blocks. Watching for that green catches corrupted frames as they happen and keeps a snapshot of each one. This is what the default target colour is for (see below).
+
+### Default colour: `#008800`
+
+The target colour starts as `#008800`, which is RGB (0, 136, 0). H.264 and most other codecs store video in YUV. When part of a frame has no data, decoders typically leave those YUV values at zero, and zero YUV converts to this flat mid green. That's why damaged or incomplete frames show green blocks or smears. With this default, the app detects missing video data out of the box. To look for something else, pick a different colour.
+
 ## Features
 
-- **Sources:** any connected camera, or an H.264 network stream (`rtsp://`, `http://`, `rtmp://`). If a stream drops, the app reconnects automatically.
+- **Sources:** any connected camera, an H.264 network stream (`rtsp://`, `http://`, `rtmp://`), or a recorded video file on disk. If a stream drops, the app reconnects automatically.
 - **Colour matching:** enter a hex value or use the colour picker. You set a ± tolerance per RGB channel and the minimum number of matching pixels that counts as a detection.
 - **Automatic captures:** every detection saves a PNG, with a cooldown so a single event doesn't fill the folder.
 - **Heatmap overlay:** shows where matches have built up during the session. You can change its opacity or clear it.
@@ -34,7 +45,7 @@ On macOS, the first time you use a camera, you'll be asked to give the terminal 
 
 ## Usage
 
-1. **Choose a source.** Under **Video Source**, pick **Camera** and select a device (use **Refresh Cameras** if one is missing). Or pick **H.264 Stream** and enter a stream URL.
+1. **Choose a source.** Under **Video Source**, pick **Camera** and select a device (use **Refresh Cameras** if one is missing). Or pick **H.264 Stream** and enter a stream URL or the path of a video file (see [Analysing a recorded file](#analysing-a-recorded-file)).
 2. **Set the target colour.** Type a hex value and click **Apply**, or click **Open Colour Picker**.
 3. **Adjust detection.** The settings are explained below.
 4. Click **Start Session**. Whenever the colour is detected, a capture is saved and shown under **Recent Captures**.
@@ -50,9 +61,23 @@ On macOS, the first time you use a camera, you'll be asked to give the terminal 
 
 How big the pixel threshold should be depends on the resolution: a 1920×1080 frame has about 2 million pixels. If you get too many captures, raise the threshold or lower the tolerance. If you get none, do the opposite.
 
-### Testing with a video file
+### Analysing a recorded file
 
-You don't need a camera or stream to try the app. Choose **H.264 Stream** and enter the path to a local video file, such as `/path/to/clip.ts` or `clip.mp4`. The file plays faster than real time. When it reaches the end, the app treats that as a dropped stream and starts the file again after a few seconds.
+Besides live sources, the app can scan video you've already recorded, such as a captured transport stream that you want to check for corruption. Choose **H.264 Stream** and enter the full path of the file in the **Stream URL** field instead of a URL, for example:
+
+```
+/Users/you/Videos/recording.ts
+C:\Users\you\Videos\recording.mp4
+```
+
+Any format OpenCV's FFmpeg backend can read works, including `.ts`, `.mp4`, `.mkv` and `.mov`. Click **Start Session**, and detections and captures work exactly as they do for a live source.
+
+Two things behave differently with files:
+
+- **The file isn't played back in real time.** Frames are read as fast as they can be decoded, which is often many times faster than normal speed. Only the frames sampled at the **Detection rate** are checked for the colour, so a short artifact can be missed. To check more frames, raise the detection rate (up to 30 fps).
+- **The file restarts when it ends.** The app treats the end of the file like a dropped stream: after a few seconds it opens the file again and keeps going. When the log shows *Stream lost — reconnect attempt*, the first pass is finished and you can stop the session.
+
+Capture filenames and log entries record when a frame was analysed, not where it is in the video.
 
 ## Output
 
