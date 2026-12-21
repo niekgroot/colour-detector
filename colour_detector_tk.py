@@ -406,6 +406,8 @@ class ColourDetectorApp:
         self._ui_inv_mask        = None
         self._ui_last_acc_id     = None
         self._ui_heat_size       = None   # (nw, nh) at which overlay was built
+        self._kept_acc           = None   # heatmap kept after a session stops
+        self._last_frame         = None   # last raw frame shown (for redraws when idle)
         self._fps_frame_times    = []     # timestamps of recently displayed frames
         self._fps_last_update    = 0.0
         self._det_last_runs      = 0      # worker.detections_run at last rate update
@@ -751,12 +753,14 @@ class ColourDetectorApp:
     def _on_heatmap_toggle(self):
         if self.worker:
             self.worker.heatmap_enabled = self.heatmap_var.get()
+        self._redraw_if_idle()
 
     def _on_opacity_change(self, val):
         pct = int(val)
         self.opacity_pct_label.config(text=f"{pct}%")
         if self.worker:
             self.worker.heatmap_opacity = pct / 100.0
+        self._redraw_if_idle()
 
     def _clear_heatmap(self):
         if self.worker:
@@ -766,7 +770,14 @@ class ColourDetectorApp:
         self._ui_det_mask     = None
         self._ui_inv_mask     = None
         self._ui_last_acc_id  = None
+        self._kept_acc        = None
+        self._redraw_if_idle()
         self._log("Heatmap cleared.", MUTED)
+
+    def _redraw_if_idle(self):
+        """After a session, redraw the last frame so heatmap changes show."""
+        if self.worker is None and self._last_frame is not None:
+            self._render_frame(self._last_frame)
     def _set_source_mode(self, mode):
         self.source_mode.set(mode)
         if mode == "camera":
@@ -884,6 +895,8 @@ class ColourDetectorApp:
         self._ui_inv_mask     = None
         self._ui_last_acc_id  = None
         self._ui_heat_size    = None
+        self._kept_acc        = None
+        self._last_frame      = None
         self._fps_frame_times = []
         self._fps_last_update = 0.0
         self._det_last_runs   = 0
@@ -931,7 +944,9 @@ class ColourDetectorApp:
 
         if self.worker:
             self.worker.stop()
+            self._kept_acc = self.worker._acc_snapshot   # keep heatmap on screen
             self.worker = None
+            self._redraw_if_idle()
 
         if self.log_file:
             self._write_log("Session ended.")
@@ -985,11 +1000,11 @@ class ColourDetectorApp:
         scale = min(cw / w, ch / h)
         nw, nh = int(w * scale), int(h * scale)
         display = cv2.resize(rgb, (nw, nh), interpolation=cv2.INTER_LINEAR)
+        self._last_frame = rgb
 
         # ── Heatmap blending at display size ────────────────────────────
-        if (self.heatmap_var.get() and self.worker and
-                self.worker._acc_snapshot is not None):
-            acc = self.worker._acc_snapshot
+        acc = self.worker._acc_snapshot if self.worker else self._kept_acc
+        if self.heatmap_var.get() and acc is not None:
             acc_id = id(acc)
             if acc_id != self._ui_last_acc_id or \
                     getattr(self, '_ui_heat_size', None) != (nw, nh):
@@ -1011,7 +1026,7 @@ class ColourDetectorApp:
                     self._ui_inv_mask = cv2.bitwise_not(self._ui_det_mask)
 
             if self._ui_heat_overlay is not None:
-                opacity = self.worker.heatmap_opacity
+                opacity = self.heatmap_opacity_var.get() / 100.0
                 blended = cv2.addWeighted(display, 1.0 - opacity,
                                           self._ui_heat_overlay, opacity, 0)
                 display = cv2.bitwise_or(
